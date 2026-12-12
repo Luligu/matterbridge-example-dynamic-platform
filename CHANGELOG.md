@@ -37,6 +37,23 @@ If you like this project and find it useful, please consider giving it a star on
 
 - [platform]: `ScheduleLock` now sets the `expiringUserTimeout` parameter of `createUserPinDoorLockClusterServer()`, creating the `ExpiringUserTimeout` attribute (Matter 1.6.1 § 5.2.9.36) and enabling `DoorLock.UserType.ExpiringUser` temporary PIN users (Matter 1.6.1 § 5.2.6.18.8). The expiry itself is enforced by the matter.js `DoorLockServer` (matter.js 0.18.0 and later).
 
+### Changed
+
+- [package]: Bump `@types/node` to v.26.6.12.
+- [package]: Bump `oxfmt` to v.0.82.0.
+- [package]: Bump `oxlint` to v.1.97.0.
+- [agents]: Update `.agents/README.md` to v.1.0.8.
+- [agents]: Update `.agents/rules/chip-tests.instructions.md`, `.claude/rules/chip-tests/chip-tests.instructions.md` and `.github/instructions/chip-tests/chip-tests.instructions.md` to v.1.0.2.
+- [vscode]: Update `.vscode/settings.json` to v.1.0.22.
+- [agents]: Update `AGENTS.md` to v.1.0.16.
+- [config]: Update `SHARED-AGENTS.md` to v.1.0.2.
+- [scripts]: Update `scripts/downloads.mjs` to v.2.3.0.
+- [scripts]: Update `scripts/run-chip-test.mjs` to v.1.6.0.
+- [agents]: Add `.agents/skills/chip-tool/SKILL.md`, `.claude/skills/chip-tool/SKILL.md` and `.github/skills/chip-tool/SKILL.md` v.1.0.0.
+- [agents]: Add `.agents/skills/chip-tool/scripts/preflight.mjs`.
+- [workflows]: Add `.github/workflows/badges.yml`.
+- [scripts]: Add `scripts/badges.mjs` v.1.0.1.
+
 <a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
 
 ## [3.1.1] - 2026-11-28
