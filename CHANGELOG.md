@@ -55,6 +55,8 @@ If you like this project and find it useful, please consider giving it a star on
 - [scripts]: Add `scripts/badges.mjs` v.1.0.1.
 - [codex]: Update `.codex/config.toml` to v.1.0.9.
 - [styleguide]: Update `STYLEGUIDE.md` to v.1.2.0.
+- [package]: Bump `oxlint-tsgolint` to v.7.1.2000.
+- [package]: Bump `typescript` to v.7.1.2.
 
 <a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
 
