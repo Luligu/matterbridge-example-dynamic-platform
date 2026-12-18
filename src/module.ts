@@ -238,6 +238,7 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
   roboticVacuum: MatterbridgeEndpoint | undefined;
   waterHeater: MatterbridgeEndpoint | undefined;
   evse: MatterbridgeEndpoint | undefined;
+  evseV2x: MatterbridgeEndpoint | undefined;
   laundryWasher: MatterbridgeEndpoint | undefined;
   laundryDryer: MatterbridgeEndpoint | undefined;
   dishwasher: MatterbridgeEndpoint | undefined;
@@ -2871,6 +2872,27 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
     // *********************** Create a Speaker device ***********************
     this.speaker = new Speaker('Speaker', 'SPE00057', { muted: false, volume: 100 });
     this.speaker = await this.addDevice(this.speaker);
+
+    // *********************** Create a bidirectional (V2X) Evse ***************************
+    // Added last so the endpoint numbers of the devices above don't change.
+    this.evseV2x = new Evse('Evse V2X', 'EVS00091', {
+      currentMode: 4, // The default modes include 'Home to vehicle and Vehicle to home' (V2X) when v2x is enabled
+      state: EnergyEvse.State.PluggedInDischarging,
+      supplyState: EnergyEvse.SupplyState.DischargingEnabled,
+      faultState: EnergyEvse.FaultState.NoError,
+      voltage: 230_000, // 230 volt
+      current: -16_000, // -16 ampere: the vehicle is discharging into the home
+      power: -3_680_000, // -3680 watt: the vehicle is discharging into the home
+      energy: 1_000_000, // 1 kWh
+      absMinPower: -11_000_000, // -11 kW: maximum discharge power
+      absMaxPower: 11_000_000, // 11 kW: maximum charge power
+      esaCanGenerate: true, // The DEM can export power
+      stateOfCharge: 80, // SoCReporting feature: the vehicle reports 80%
+      batteryCapacity: 60_000_000, // 60 kWh
+      v2x: true, // V2X feature: bidirectional charging with the EnableDischarging command
+    });
+    this.evseV2x = await this.addDevice(this.evseV2x);
+    await this.evseV2x?.getChildEndpointById('ElectricalSensor')?.setAttribute(ElectricalPowerMeasurement.id, 'frequency', 50_000, this.evseV2x.log);
   }
 
   // This is just a helper to execute the intervals callbacks immediately without waiting for the interval time, useful for testing

@@ -35,6 +35,7 @@ If you like this project and find it useful, please consider giving it a star on
 
 ### Added
 
+- [platform]: Add a second, bidirectional `Evse V2X` device. It enables the `SoCReporting` feature (`StateOfCharge` 80%, `BatteryCapacity` 60 kWh, Matter 1.6.1 § 9.3.8.17-18) and the `V2X` feature, is discharging 3.68 kW into the home in the V2X mode, and sets `esaCanGenerate` with an `absMinPower` of -11 kW on its `DeviceEnergyManagement` endpoint. It is added after the other devices, so their endpoint numbers don't change. The original `Evse` is unchanged.
 - [platform]: `ScheduleLock` now sets the `expiringUserTimeout` parameter of `createUserPinDoorLockClusterServer()`, creating the `ExpiringUserTimeout` attribute (Matter 1.6.1 § 5.2.9.36) and enabling `DoorLock.UserType.ExpiringUser` temporary PIN users (Matter 1.6.1 § 5.2.6.18.8). The expiry itself is enforced by the matter.js `DoorLockServer` (matter.js 0.18.0 and later).
 
 ### Changed
