@@ -23,7 +23,7 @@
 
 Matterbridge dynamic platform example plugin is a template to develop your own plugin using the dynamic platform.
 
-It exposes 78 virtual devices:
+It exposes 79 virtual devices:
 
 - a door contact sensor
 - a motion sensor
@@ -92,6 +92,7 @@ It exposes 78 virtual devices:
 - a cooktop device (supported by SmartThings, Alexa and Home Assistant)
 - a water heater device (supported by SmartThings and Home Assistant)
 - a car charger device (supported by Home Assistant)
+- a bidirectional (V2X) car charger device that reports the vehicle state of charge
 - a solar power device (supported by Home Assistant)
 - a battery storage device (supported by Home Assistant)
 - a heat pump device (supported by Home Assistant)
