@@ -31,7 +31,7 @@ If you like this project and find it useful, please consider giving it a star on
 
 ---
 
-## [3.1.2] - Dev branch
+## [3.1.2] - 2026-12-27
 
 ### Added
 
