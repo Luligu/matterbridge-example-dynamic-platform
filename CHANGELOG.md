@@ -1,7 +1,7 @@
 # <img src="https://matterbridge.io/assets/matterbridge.svg" alt="Matterbridge Logo" width="64px" height="64px">&nbsp;&nbsp;&nbsp;Matterbridge dynamic platform example plugin changelog
 
 [![npm version](https://img.shields.io/npm/v/matterbridge-example-dynamic-platform.svg)](https://www.npmjs.com/package/matterbridge-example-dynamic-platform)
-[![npm downloads](https://img.shields.io/npm/dt/matterbridge-example-dynamic-platform.svg)](https://www.npmjs.com/package/matterbridge-example-dynamic-platform)
+[![npm downloads](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Luligu/b21088ab9c9f2b119b42c33f0fef218d/raw/npm-matterbridge-example-dynamic-platform.json)](https://www.npmjs.com/package/matterbridge-example-dynamic-platform)
 [![Docker Version](https://img.shields.io/docker/v/luligu/matterbridge/latest?label=docker%20version)](https://hub.docker.com/r/luligu/matterbridge)
 [![Docker Pulls](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Luligu/b21088ab9c9f2b119b42c33f0fef218d/raw/docker.json)](https://hub.docker.com/r/luligu/matterbridge)
 ![Node.js CI](https://github.com/Luligu/matterbridge-example-dynamic-platform/actions/workflows/build.yml/badge.svg)
@@ -41,23 +41,31 @@ If you like this project and find it useful, please consider giving it a star on
 ### Changed
 
 - [package]: Bump `@types/node` to v.26.6.12.
-- [package]: Bump `oxfmt` to v.0.83.0.
-- [package]: Bump `oxlint` to v.1.98.0.
-- [agents]: Update `.agents/README.md` to v.1.0.8.
+- [package]: Bump `oxfmt` to v.0.84.0.
+- [package]: Bump `oxlint` to v.1.99.0.
+- [agents]: Update `.agents/README.md` to v.1.0.9.
 - [agents]: Update `.agents/rules/chip-tests.instructions.md`, `.claude/rules/chip-tests/chip-tests.instructions.md` and `.github/instructions/chip-tests/chip-tests.instructions.md` to v.1.0.2.
-- [vscode]: Update `.vscode/settings.json` to v.1.0.22.
+- [vscode]: Update `.vscode/settings.json` to v.1.0.23.
 - [agents]: Update `AGENTS.md` to v.1.0.16.
-- [config]: Update `SHARED-AGENTS.md` to v.1.0.2.
+- [config]: Update `SHARED-AGENTS.md` to v.1.0.3.
 - [scripts]: Update `scripts/downloads.mjs` to v.2.3.0.
 - [scripts]: Update `scripts/run-chip-test.mjs` to v.1.6.0.
 - [agents]: Add `.agents/skills/chip-tool/SKILL.md`, `.claude/skills/chip-tool/SKILL.md` and `.github/skills/chip-tool/SKILL.md` v.1.0.0.
 - [agents]: Add `.agents/skills/chip-tool/scripts/preflight.mjs`.
 - [workflows]: Add `.github/workflows/badges.yml`.
-- [scripts]: Add `scripts/badges.mjs` v.1.0.1.
-- [codex]: Update `.codex/config.toml` to v.1.0.9.
+- [scripts]: Update `scripts/badges.mjs` to v.1.0.2.
+- [codex]: Update `.codex/config.toml` to v.1.0.10.
 - [styleguide]: Update `STYLEGUIDE.md` to v.1.2.0.
 - [package]: Bump `oxlint-tsgolint` to v.7.1.2000.
 - [package]: Bump `typescript` to v.7.1.2.
+- [agents]: Update `.agents/rules/testing.instructions.md`, `.claude/rules/testing/testing.instructions.md` and `.github/instructions/testing/testing.instructions.md` to v.1.0.9.
+- [agents]: Update `.claude/settings.json` to v.1.0.13.
+- [config]: Update `.github/agents/matterbridge-no-delegate.agent.md` to v.1.0.1.
+- [config]: Update `.github/agents/matterbridge-orchestrator.agent.md` to v.1.0.2.
+- [agents]: Remove `.github/copilot-instructions.md`.
+- [vscode]: Update `.vscode/extensions.json` to v.1.0.6.
+- [agents]: Remove `CLAUDE.md`.
+- [agents]: Remove `GEMINI.md`.
 
 <a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
 
