@@ -20,6 +20,7 @@ import {
   Descriptor,
   DoorLock,
   ElectricalPowerMeasurement,
+  EnergyEvse,
   FanControl,
   Identify,
   KeypadInput,
@@ -155,7 +156,7 @@ describe('TestPlatform', () => {
     config.blackList = [];
 
     await dynamicPlatform.onStart('Test reason');
-    expect(dynamicPlatform.getDevices()).toHaveLength(78);
+    expect(dynamicPlatform.getDevices()).toHaveLength(79);
     const heatPumpThermostats = [
       {
         endpoint: dynamicPlatform.heatPump?.getChildEndpointById('LivingThermostat'),
@@ -184,12 +185,30 @@ describe('TestPlatform', () => {
     for (const endpoint of [
       dynamicPlatform.waterHeater?.getChildEndpointById('ElectricalSensor'),
       dynamicPlatform.evse?.getChildEndpointById('ElectricalSensor'),
+      dynamicPlatform.evseV2x?.getChildEndpointById('ElectricalSensor'),
       dynamicPlatform.solarPower,
       dynamicPlatform.batteryStorage,
       dynamicPlatform.heatPump,
     ]) {
       expect(endpoint?.getAttribute(ElectricalPowerMeasurement.id, 'frequency')).toBe(50_000);
     }
+    // The first Evse charges only; the second reports the vehicle state of charge (SoCReporting) and discharges into the home (V2X).
+    const evse = dynamicPlatform.evse;
+    const evseFeatures = evse ? featuresFor(evse, 'EnergyEvse') : undefined;
+    expect(evseFeatures?.soCReporting).toBe(false);
+    expect(evseFeatures?.v2X).toBe(false);
+    const evseV2x = dynamicPlatform.evseV2x;
+    const evseV2xFeatures = evseV2x ? featuresFor(evseV2x, 'EnergyEvse') : undefined;
+    expect(evseV2xFeatures?.soCReporting).toBe(true);
+    expect(evseV2xFeatures?.v2X).toBe(true);
+    expect(evseV2x?.getAttribute('EnergyEvse', 'stateOfCharge')).toBe(80);
+    expect(evseV2x?.getAttribute('EnergyEvse', 'batteryCapacity')).toBe(60_000_000);
+    expect(evseV2x?.getAttribute('EnergyEvse', 'state')).toBe(EnergyEvse.State.PluggedInDischarging);
+    expect(evseV2x?.getAttribute('EnergyEvseMode', 'currentMode')).toBe(4);
+    expect(evseV2x?.getChildEndpointById('ElectricalSensor')?.getAttribute(ElectricalPowerMeasurement.id, 'activePower')).toBe(-3_680_000);
+    const evseV2xDem = evseV2x?.getChildEndpointById('DeviceEnergyManagement');
+    expect(evseV2xDem?.getAttribute('DeviceEnergyManagement', 'esaCanGenerate')).toBe(true);
+    expect(evseV2xDem?.getAttribute('DeviceEnergyManagement', 'absMinPower')).toBe(-11_000_000);
     const lowerCabinet = dynamicPlatform.oven?.getChildEndpointById('LowerCabinet');
     expect(lowerCabinet).toBeDefined();
     expect(lowerCabinet?.getAttribute(OvenMode.id, 'supportedModes')).toEqual(
@@ -202,7 +221,7 @@ describe('TestPlatform', () => {
   }, 60000);
 
   it('should execute the commandHandlers', async () => {
-    expect(dynamicPlatform.getDevices()).toHaveLength(78);
+    expect(dynamicPlatform.getDevices()).toHaveLength(79);
     const percentSettingSubscribers = new Set([dynamicPlatform.airPurifier, dynamicPlatform.fanDefault, dynamicPlatform.fanComplete, dynamicPlatform.airConditioner]);
     // Invoke command handlers
     for (const device of dynamicPlatform.getDevices()) {
@@ -937,7 +956,7 @@ describe('TestPlatform', () => {
 
   it('should call onConfigure', async () => {
     await dynamicPlatform.onConfigure();
-    expect(dynamicPlatform.getDevices()).toHaveLength(78);
+    expect(dynamicPlatform.getDevices()).toHaveLength(79);
     expect(loggerLogSpy).toHaveBeenCalledWith(LogLevel.INFO, `Configuring platform ${config.name}...`);
 
     await dynamicPlatform.executeIntervals(26, 10);
