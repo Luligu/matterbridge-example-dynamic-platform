@@ -159,6 +159,12 @@ export type DynamicPlatformConfig = PlatformConfig & {
   enableServerRvc: boolean;
 };
 
+enum EvseDirection {
+  Discharging = -1,
+  Idle = 0,
+  Charging = 1,
+}
+
 /**
  * This is the standard interface for Matterbridge plugins.
  * Each plugin should export a default function that follows this signature.
@@ -3828,24 +3834,25 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
           evse.getAttribute(EnergyEvseMode.id, 'currentMode', evse.log) === 4;
         const wasCharging = evse.getAttribute(EnergyEvse.id, 'state', evse.log) === EnergyEvse.State.PluggedInCharging;
 
-        // Keep the current direction until its limit: 1 = charging, -1 = discharging, 0 = idle
-        const direction = canCharge && (wasCharging || !canDischarge) ? 1 : canDischarge ? -1 : 0;
+        // Keep the current direction until its limit.
+        const direction = canCharge && (wasCharging || !canDischarge) ? EvseDirection.Charging : canDischarge ? EvseDirection.Discharging : EvseDirection.Idle;
         const idleState = stateOfCharge < maxStateOfCharge ? EnergyEvse.State.PluggedInDemand : EnergyEvse.State.PluggedInNoDemand;
-        const state = direction === 1 ? EnergyEvse.State.PluggedInCharging : direction === -1 ? EnergyEvse.State.PluggedInDischarging : idleState;
+        const state =
+          direction === EvseDirection.Charging ? EnergyEvse.State.PluggedInCharging : direction === EvseDirection.Discharging ? EnergyEvse.State.PluggedInDischarging : idleState;
 
         await evse.setAttribute(EnergyEvse.id, 'state', state, evse.log);
         await evse.setAttribute(EnergyEvse.id, 'stateOfCharge', stateOfCharge + direction, evse.log);
         await sensor?.setAttribute(ElectricalPowerMeasurement.id, 'activeCurrent', direction * 16_000, evse.log);
         await sensor?.setAttribute(ElectricalPowerMeasurement.id, 'activePower', direction * 3_680_000, evse.log);
-        if (direction !== 0) {
-          const attribute = direction === 1 ? 'cumulativeEnergyImported' : 'cumulativeEnergyExported';
+        if (direction !== EvseDirection.Idle) {
+          const attribute = direction === EvseDirection.Charging ? 'cumulativeEnergyImported' : 'cumulativeEnergyExported';
           const energy = Number(sensor?.getAttribute(ElectricalEnergyMeasurement.id, attribute, evse.log)?.energy ?? 0) + energyStep;
           const measurement = { energy, endTimestamp: Math.floor(Date.now() / 1000) };
           await sensor?.setAttribute(ElectricalEnergyMeasurement.id, attribute, measurement, evse.log);
           await sensor?.triggerEvent(
             ElectricalEnergyMeasurement.id,
             'cumulativeEnergyMeasured',
-            direction === 1 ? { energyImported: measurement } : { energyExported: measurement },
+            direction === EvseDirection.Charging ? { energyImported: measurement } : { energyExported: measurement },
             evse.log,
           );
         }
