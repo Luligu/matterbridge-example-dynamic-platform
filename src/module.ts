@@ -248,6 +248,8 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
   waterHeater: MatterbridgeEndpoint | undefined;
   evse: MatterbridgeEndpoint | undefined;
   evseV2x: MatterbridgeEndpoint | undefined;
+  /** Energy transferred by the Evse V2X device since the last EnergyTransferStarted event, in mWh. */
+  private evseV2xTransferEnergy = 0;
   laundryWasher: MatterbridgeEndpoint | undefined;
   laundryDryer: MatterbridgeEndpoint | undefined;
   dishwasher: MatterbridgeEndpoint | undefined;
@@ -3835,6 +3837,9 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
         }
       }, 30 * 1000);
 
+      // The vehicle is plugged in at each start.
+      await this.startEvseV2xSession();
+
       // Evse V2X simulation: discharge the vehicle into the home down to 20%, then recharge it up to 80%, 1% (600 Wh) each minute.
       // The step is fixed: the simulation is about ten times faster than 16 A would imply. It follows SupplyState (EnableCharging, EnableDischarging
       // and Disable commands) and discharges only in the V2X mode.
@@ -3855,7 +3860,9 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
           limits.discharge > 0 &&
           stateOfCharge > minStateOfCharge &&
           evse.getAttribute(EnergyEvseMode.id, 'currentMode', evse.log) === 4;
-        const wasCharging = evse.getAttribute(EnergyEvse.id, 'state', evse.log) === EnergyEvse.State.PluggedInCharging;
+        const previousState = evse.getAttribute(EnergyEvse.id, 'state', evse.log);
+        const wasCharging = previousState === EnergyEvse.State.PluggedInCharging;
+        const wasDischarging = previousState === EnergyEvse.State.PluggedInDischarging;
 
         // Keep the current direction until its limit.
         const direction = canCharge && (wasCharging || !canDischarge) ? EvseDirection.Charging : canDischarge ? EvseDirection.Discharging : EvseDirection.Idle;
@@ -3863,11 +3870,32 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
         const state =
           direction === EvseDirection.Charging ? EnergyEvse.State.PluggedInCharging : direction === EvseDirection.Discharging ? EnergyEvse.State.PluggedInDischarging : idleState;
 
+        // Only the transitions of the simulation: matterbridge triggers the events of the commands, which have already changed the state.
+        if (state !== previousState && (wasCharging || wasDischarging)) {
+          const limitReached = wasCharging ? stateOfCharge >= maxStateOfCharge : stateOfCharge <= minStateOfCharge;
+          await evse.triggerEvent(
+            EnergyEvse.id,
+            'energyTransferStopped',
+            {
+              sessionId: evse.getAttribute(EnergyEvse.id, 'sessionId', evse.log),
+              state: previousState,
+              reason: limitReached ? EnergyEvse.EnergyTransferStoppedReason.EvStopped : EnergyEvse.EnergyTransferStoppedReason.EvseStopped,
+              energyTransferred: wasCharging ? this.evseV2xTransferEnergy : 0,
+              energyDischarged: wasDischarging ? this.evseV2xTransferEnergy : 0,
+            },
+            evse.log,
+          );
+        }
         await evse.setAttribute(EnergyEvse.id, 'state', state, evse.log);
+        if (state !== previousState && direction !== EvseDirection.Idle) await this.startEvseV2xTransfer();
         await evse.setAttribute(EnergyEvse.id, 'stateOfCharge', stateOfCharge + direction, evse.log);
+        await evse.setAttribute(EnergyEvse.id, 'sessionDuration', Number(evse.getAttribute(EnergyEvse.id, 'sessionDuration', evse.log)) + 60, evse.log);
         await this.updateEvseV2xPower();
         if (direction !== EvseDirection.Idle) {
           const attribute = direction === EvseDirection.Charging ? 'cumulativeEnergyImported' : 'cumulativeEnergyExported';
+          const sessionAttribute = direction === EvseDirection.Charging ? 'sessionEnergyCharged' : 'sessionEnergyDischarged';
+          await evse.setAttribute(EnergyEvse.id, sessionAttribute, Number(evse.getAttribute(EnergyEvse.id, sessionAttribute, evse.log)) + energyStep, evse.log);
+          this.evseV2xTransferEnergy += energyStep;
           const endTimestamp = Math.floor(Date.now() / 1000);
           const energy = Number(sensor?.getAttribute(ElectricalEnergyMeasurement.id, attribute, evse.log)?.energy ?? 0) + energyStep;
           await sensor?.setAttribute(ElectricalEnergyMeasurement.id, attribute, { energy, endTimestamp }, evse.log);
@@ -3892,6 +3920,45 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
   }
 
   /**
+   * Start a new session of the Evse V2X device: the vehicle is plugged in and the session attributes are reset.
+   *
+   * @returns {Promise<void>} A promise that resolves when the session is started.
+   */
+  private async startEvseV2xSession(): Promise<void> {
+    if (!this.evseV2x) return;
+    const evse = this.evseV2x;
+    const sessionId = Number(evse.getAttribute(EnergyEvse.id, 'sessionId', evse.log) ?? 0) + 1; // Persistent attribute
+    await evse.setAttribute(EnergyEvse.id, 'sessionId', sessionId, evse.log);
+    await evse.setAttribute(EnergyEvse.id, 'sessionDuration', 0, evse.log);
+    await evse.setAttribute(EnergyEvse.id, 'sessionEnergyCharged', 0, evse.log);
+    await evse.setAttribute(EnergyEvse.id, 'sessionEnergyDischarged', 0, evse.log);
+    await evse.triggerEvent(EnergyEvse.id, 'evConnected', { sessionId }, evse.log);
+    const state = evse.getAttribute(EnergyEvse.id, 'state', evse.log);
+    if (state === EnergyEvse.State.PluggedInCharging || state === EnergyEvse.State.PluggedInDischarging) await this.startEvseV2xTransfer();
+  }
+
+  /**
+   * Trigger the EnergyTransferStarted event of the Evse V2X device and reset the transferred energy.
+   *
+   * @returns {Promise<void>} A promise that resolves when the event is triggered.
+   */
+  private async startEvseV2xTransfer(): Promise<void> {
+    const evse = this.evseV2x;
+    this.evseV2xTransferEnergy = 0;
+    await evse?.triggerEvent(
+      EnergyEvse.id,
+      'energyTransferStarted',
+      {
+        sessionId: evse.getAttribute(EnergyEvse.id, 'sessionId', evse.log),
+        state: evse.getAttribute(EnergyEvse.id, 'state', evse.log),
+        maximumCurrent: evse.getAttribute(EnergyEvse.id, 'maximumChargeCurrent', evse.log),
+        maximumDischargeCurrent: evse.getAttribute(EnergyEvse.id, 'maximumDischargeCurrent', evse.log),
+      },
+      evse.log,
+    );
+  }
+
+  /**
    * Update the current and the power of the Evse V2X electrical sensor from the state and the current limits.
    *
    * @returns {Promise<void>} A promise that resolves when the electrical sensor is updated.
@@ -3900,6 +3967,7 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
     const state = this.evseV2x?.getAttribute(EnergyEvse.id, 'state', this.evseV2x.log);
     const { charge, discharge } = this.getEvseV2xCurrentLimits();
     const current = state === EnergyEvse.State.PluggedInCharging ? charge : state === EnergyEvse.State.PluggedInDischarging ? 0 - discharge : 0;
+    if (current === 0) this.evseV2xTransferEnergy = 0; // The transfer has stopped: a command can start the next one
     const sensor = this.evseV2x?.getChildEndpointById('ElectricalSensor');
     await sensor?.setAttribute(ElectricalPowerMeasurement.id, 'activeCurrent', current, this.evseV2x?.log);
     await sensor?.setAttribute(ElectricalPowerMeasurement.id, 'activePower', current * 230, this.evseV2x?.log); // mA * 230 V = mW

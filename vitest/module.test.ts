@@ -958,12 +958,14 @@ describe('TestPlatform', () => {
 
   it('should call onConfigure', async () => {
     // Simulate a mode persisted by a controller: onConfigure must force the V2X mode again.
+    const sessionId = Number(dynamicPlatform.evseV2x?.getAttribute('EnergyEvse', 'sessionId') ?? 0);
     await dynamicPlatform.evseV2x?.setAttribute('EnergyEvseMode', 'currentMode', 1);
     expect(dynamicPlatform.evseV2x?.getAttribute('EnergyEvseMode', 'currentMode')).toBe(1);
     await dynamicPlatform.onConfigure();
     expect(dynamicPlatform.evseV2x?.getAttribute('EnergyEvseMode', 'currentMode')).toBe(4);
     expect(dynamicPlatform.evseV2x?.getAttribute('EnergyEvse', 'maximumChargeCurrent')).toBe(16_000);
     expect(dynamicPlatform.evseV2x?.getAttribute('EnergyEvse', 'maximumDischargeCurrent')).toBe(16_000);
+    expect(dynamicPlatform.evseV2x?.getAttribute('EnergyEvse', 'sessionId')).toBe(sessionId + 1);
     expect(dynamicPlatform.getDevices()).toHaveLength(79);
     expect(loggerLogSpy).toHaveBeenCalledWith(LogLevel.INFO, `Configuring platform ${config.name}...`);
 
@@ -1084,7 +1086,7 @@ describe('TestPlatform', () => {
   it('should simulate the Evse V2X discharge and recharge', async () => {
     const evse = dynamicPlatform.evseV2x;
     const sensor = evse?.getChildEndpointById('ElectricalSensor');
-    if (!sensor) throw new Error('Evse V2X electrical sensor not found');
+    if (!evse || !sensor) throw new Error('Evse V2X not found');
     // Only the Evse V2X interval, which is the last one added.
     const step = dynamicPlatform.intervals.at(-1)?.callback;
     const check = async (state: EnergyEvse.State, stateOfCharge: number, power: number): Promise<void> => {
@@ -1096,10 +1098,25 @@ describe('TestPlatform', () => {
     };
     const energy = (name: string): number => Number(sensor?.getAttribute(ElectricalEnergyMeasurement.id, name)?.energy);
     const { PluggedInCharging, PluggedInDischarging, PluggedInDemand, PluggedInNoDemand } = EnergyEvse.State;
+    const { EvStopped, EvseStopped } = EnergyEvse.EnergyTransferStoppedReason;
+    const session = (name: string): number => Number(evse?.getAttribute(EnergyEvse.id, name));
+    const sessionId = session('sessionId');
+    // The events triggered by the simulation since the last call: those of the commands are triggered by matterbridge.
+    const evseEventSpy = vi.spyOn(evse, 'triggerEvent');
+    const events = (): unknown[] => evseEventSpy.mock.calls.splice(0).map(([, name, payload]) => [name, payload]);
+    const started = (state: EnergyEvse.State, maximumCurrent: number, maximumDischargeCurrent: number): unknown => [
+      'energyTransferStarted',
+      { sessionId, state, maximumCurrent, maximumDischargeCurrent },
+    ];
+    const stopped = (state: EnergyEvse.State, reason: EnergyEvse.EnergyTransferStoppedReason, energyTransferred: number, energyDischarged: number): unknown => [
+      'energyTransferStopped',
+      { sessionId, state, reason, energyTransferred, energyDischarged },
+    ];
 
     // Discharge down to 20%, then recharge
-    await evse?.setAttribute(EnergyEvse.id, 'state', PluggedInDischarging);
+    await evse?.setAttribute(EnergyEvse.id, 'state', PluggedInDemand);
     await evse?.setAttribute(EnergyEvse.id, 'stateOfCharge', 22);
+    const [duration, charged, discharged] = [session('sessionDuration'), session('sessionEnergyCharged'), session('sessionEnergyDischarged')];
     const exported = energy('cumulativeEnergyExported');
     const triggerEventSpy = vi.spyOn(sensor, 'triggerEvent');
     await check(PluggedInDischarging, 21, -3_680_000);
@@ -1122,11 +1139,16 @@ describe('TestPlatform', () => {
       evse?.log,
     );
     triggerEventSpy.mockRestore();
+    expect(session('sessionDuration')).toBe(duration + 240);
+    expect(session('sessionEnergyCharged')).toBe(charged + 1_200_000);
+    expect(session('sessionEnergyDischarged')).toBe(discharged + 1_200_000);
+    expect(events()).toEqual([started(PluggedInDischarging, 16_000, 16_000), stopped(PluggedInDischarging, EvStopped, 0, 1_200_000), started(PluggedInCharging, 16_000, 16_000)]);
 
     // Recharge up to 80%, then discharge
     await evse?.setAttribute(EnergyEvse.id, 'stateOfCharge', 79);
     await check(PluggedInCharging, 80, 3_680_000);
     await check(PluggedInDischarging, 79, -3_680_000);
+    expect(events()).toEqual([stopped(PluggedInCharging, EvStopped, 1_800_000, 0), started(PluggedInDischarging, 16_000, 16_000)]);
 
     // Disable: the electrical sensor is updated before the next step
     const expectPower = async (power: number): Promise<void> => {
@@ -1139,6 +1161,7 @@ describe('TestPlatform', () => {
     expect(evse?.getAttribute(EnergyEvse.id, 'supplyState')).toBe(EnergyEvse.SupplyState.Disabled);
     await expectPower(0);
     await check(PluggedInDemand, 79, 0);
+    expect(events()).toEqual([]);
 
     // EnableDischarging with a limit of 10 A: stop at 20%
     await evse?.invokeBehaviorCommand(EnergyEvse.id, 'EnergyEvse.enableDischarging', { dischargingEnabledUntil: null, maximumDischargeCurrent: 10_000 });
@@ -1146,6 +1169,7 @@ describe('TestPlatform', () => {
     await evse?.setAttribute(EnergyEvse.id, 'stateOfCharge', 21);
     await check(PluggedInDischarging, 20, -2_300_000);
     await check(PluggedInDemand, 20, 0);
+    expect(events()).toEqual([started(PluggedInDischarging, 0, 10_000), stopped(PluggedInDischarging, EvStopped, 0, 600_000)]);
 
     // EnableCharging with a limit of 8 A: the charge starts at once and stops at 80%
     await evse?.invokeBehaviorCommand(EnergyEvse.id, 'EnergyEvse.disable');
@@ -1155,6 +1179,7 @@ describe('TestPlatform', () => {
     await evse?.setAttribute(EnergyEvse.id, 'stateOfCharge', 79);
     await check(PluggedInCharging, 80, 1_840_000);
     await check(PluggedInNoDemand, 80, 0);
+    expect(events()).toEqual([stopped(PluggedInCharging, EvStopped, 600_000, 0)]);
 
     // Both enabled with the limits of the circuit (32 A): the vehicle is limited to 16 A
     await evse?.invokeBehaviorCommand(EnergyEvse.id, 'EnergyEvse.enableDischarging', { dischargingEnabledUntil: null, maximumDischargeCurrent: 32_000 });
@@ -1165,6 +1190,17 @@ describe('TestPlatform', () => {
     await check(PluggedInNoDemand, 80, 0);
     await evse?.setAttribute(EnergyEvseMode.id, 'currentMode', 4);
     await check(PluggedInDischarging, 79, -3_680_000);
+    expect(events()).toEqual([started(PluggedInDischarging, 8_000, 32_000)]);
+
+    // Leaving the V2X mode while discharging: the Evse stops the discharge, then the vehicle recharges
+    await evse?.setAttribute(EnergyEvseMode.id, 'currentMode', 1);
+    await check(PluggedInCharging, 80, 1_840_000);
+    expect(events()).toEqual([stopped(PluggedInDischarging, EvseStopped, 0, 600_000), started(PluggedInCharging, 8_000, 32_000)]);
+    await evse?.setAttribute(EnergyEvseMode.id, 'currentMode', 4);
+    // Matter accepted the payload of each event
+    expect(evseEventSpy.mock.settledResults).toHaveLength(11);
+    expect(evseEventSpy.mock.settledResults.every((result) => result.value === true)).toBe(true);
+    evseEventSpy.mockRestore();
   }, 60000);
 
   it('should call onShutdown with reason', async () => {
