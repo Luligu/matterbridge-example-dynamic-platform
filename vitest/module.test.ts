@@ -955,7 +955,11 @@ describe('TestPlatform', () => {
   }, 60000);
 
   it('should call onConfigure', async () => {
+    // Simulate a mode persisted by a controller: onConfigure must force the V2X mode again.
+    await dynamicPlatform.evseV2x?.setAttribute('EnergyEvseMode', 'currentMode', 1);
+    expect(dynamicPlatform.evseV2x?.getAttribute('EnergyEvseMode', 'currentMode')).toBe(1);
     await dynamicPlatform.onConfigure();
+    expect(dynamicPlatform.evseV2x?.getAttribute('EnergyEvseMode', 'currentMode')).toBe(4);
     expect(dynamicPlatform.getDevices()).toHaveLength(79);
     expect(loggerLogSpy).toHaveBeenCalledWith(LogLevel.INFO, `Configuring platform ${config.name}...`);
 

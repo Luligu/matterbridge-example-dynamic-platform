@@ -2926,6 +2926,9 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
     await super.onConfigure();
     this.log.info(`Configuring platform ${this.config.name}...`);
 
+    // CurrentMode is persistent: force the V2X mode at each start, so it matches the discharging state of the example.
+    await this.evseV2x?.setAttribute(EnergyEvseMode.id, 'currentMode', 4, this.evseV2x.log);
+
     // Use interval for appliances animation
     if (this.config.useInterval) {
       this.addInterval(async () => {

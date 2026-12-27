@@ -33,6 +33,10 @@ If you like this project and find it useful, please consider giving it a star on
 
 ## [3.1.3] - Dev branch
 
+### Changed
+
+- [platform]: Force the V2X mode of the `Evse V2X` device at each start. `CurrentMode` is persistent, so a mode selected by a controller was restored after a restart.
+
 <a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
 
 ## [3.1.2] - 2026-12-27
