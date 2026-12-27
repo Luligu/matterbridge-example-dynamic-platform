@@ -159,6 +159,15 @@ export type DynamicPlatformConfig = PlatformConfig & {
   enableServerRvc: boolean;
 };
 
+enum EvseDirection {
+  Discharging = -1,
+  Idle = 0,
+  Charging = 1,
+}
+
+/** Maximum current of the vehicle simulated by the Evse V2X device, in mA. */
+const EVSE_V2X_MAX_CURRENT = 16_000;
+
 /**
  * This is the standard interface for Matterbridge plugins.
  * Each plugin should export a default function that follows this signature.
@@ -2878,7 +2887,7 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
     this.evseV2x = new Evse('Evse V2X', 'EVS00091', {
       currentMode: 4, // The default modes include 'Home to vehicle and Vehicle to home' (V2X) when v2x is enabled
       state: EnergyEvse.State.PluggedInDischarging,
-      supplyState: EnergyEvse.SupplyState.DischargingEnabled,
+      supplyState: EnergyEvse.SupplyState.Enabled, // Both charging and discharging are enabled
       faultState: EnergyEvse.FaultState.NoError,
       voltage: 230_000, // 230 volt
       current: -16_000, // -16 ampere: the vehicle is discharging into the home
@@ -2893,6 +2902,17 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
     });
     this.evseV2x = await this.addDevice(this.evseV2x);
     await this.evseV2x?.getChildEndpointById('ElectricalSensor')?.setAttribute(ElectricalPowerMeasurement.id, 'frequency', 50_000, this.evseV2x.log);
+    // Update the electrical sensor as soon as a command (or the expiry of its permission) changes the state or the current limits.
+    for (const attribute of ['state', 'maximumChargeCurrent', 'maximumDischargeCurrent']) {
+      this.evseV2x?.subscribeAttribute(
+        EnergyEvse.id,
+        attribute,
+        () => {
+          void this.updateEvseV2xPower();
+        },
+        this.evseV2x.log,
+      );
+    }
   }
 
   // This is just a helper to execute the intervals callbacks immediately without waiting for the interval time, useful for testing
@@ -2925,6 +2945,16 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
   override async onConfigure(): Promise<void> {
     await super.onConfigure();
     this.log.info(`Configuring platform ${this.config.name}...`);
+
+    // CurrentMode is persistent: force the V2X mode at each start, so it matches the discharging state of the example.
+    await this.evseV2x?.setAttribute(EnergyEvseMode.id, 'currentMode', 4, this.evseV2x.log);
+
+    // Offer up to 16 A in both directions. Keep a lower limit set by a controller, and the zero limits when the Evse is disabled.
+    if (this.evseV2x?.getAttribute(EnergyEvse.id, 'supplyState', this.evseV2x.log) === EnergyEvse.SupplyState.Enabled) {
+      const { charge, discharge } = this.getEvseV2xCurrentLimits();
+      await this.evseV2x.setAttribute(EnergyEvse.id, 'maximumChargeCurrent', charge, this.evseV2x.log);
+      await this.evseV2x.setAttribute(EnergyEvse.id, 'maximumDischargeCurrent', discharge || EVSE_V2X_MAX_CURRENT, this.evseV2x.log);
+    }
 
     // Use interval for appliances animation
     if (this.config.useInterval) {
@@ -3804,7 +3834,75 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
           }
         }
       }, 30 * 1000);
+
+      // Evse V2X simulation: discharge the vehicle into the home down to 20%, then recharge it up to 80%, 1% (600 Wh) each minute.
+      // The step is fixed: the simulation is about ten times faster than 16 A would imply. It follows SupplyState (EnableCharging, EnableDischarging
+      // and Disable commands) and discharges only in the V2X mode.
+      this.addInterval(async () => {
+        if (!this.evseV2x) return;
+        const minStateOfCharge = 20;
+        const maxStateOfCharge = 80;
+        const energyStep = 600_000; // 1% of 60 kWh in mWh
+        const evse = this.evseV2x;
+        const sensor = evse.getChildEndpointById('ElectricalSensor');
+        const supplyState = evse.getAttribute(EnergyEvse.id, 'supplyState', evse.log);
+        const stateOfCharge = Number(evse.getAttribute(EnergyEvse.id, 'stateOfCharge', evse.log));
+        const limits = this.getEvseV2xCurrentLimits();
+        const enabled = supplyState === EnergyEvse.SupplyState.Enabled;
+        const canCharge = (enabled || supplyState === EnergyEvse.SupplyState.ChargingEnabled) && limits.charge > 0 && stateOfCharge < maxStateOfCharge;
+        const canDischarge =
+          (enabled || supplyState === EnergyEvse.SupplyState.DischargingEnabled) &&
+          limits.discharge > 0 &&
+          stateOfCharge > minStateOfCharge &&
+          evse.getAttribute(EnergyEvseMode.id, 'currentMode', evse.log) === 4;
+        const wasCharging = evse.getAttribute(EnergyEvse.id, 'state', evse.log) === EnergyEvse.State.PluggedInCharging;
+
+        // Keep the current direction until its limit.
+        const direction = canCharge && (wasCharging || !canDischarge) ? EvseDirection.Charging : canDischarge ? EvseDirection.Discharging : EvseDirection.Idle;
+        const idleState = stateOfCharge < maxStateOfCharge ? EnergyEvse.State.PluggedInDemand : EnergyEvse.State.PluggedInNoDemand;
+        const state =
+          direction === EvseDirection.Charging ? EnergyEvse.State.PluggedInCharging : direction === EvseDirection.Discharging ? EnergyEvse.State.PluggedInDischarging : idleState;
+
+        await evse.setAttribute(EnergyEvse.id, 'state', state, evse.log);
+        await evse.setAttribute(EnergyEvse.id, 'stateOfCharge', stateOfCharge + direction, evse.log);
+        await this.updateEvseV2xPower();
+        if (direction !== EvseDirection.Idle) {
+          const attribute = direction === EvseDirection.Charging ? 'cumulativeEnergyImported' : 'cumulativeEnergyExported';
+          const endTimestamp = Math.floor(Date.now() / 1000);
+          const energy = Number(sensor?.getAttribute(ElectricalEnergyMeasurement.id, attribute, evse.log)?.energy ?? 0) + energyStep;
+          await sensor?.setAttribute(ElectricalEnergyMeasurement.id, attribute, { energy, endTimestamp }, evse.log);
+          // Matter 1.6.1 Application Cluster § 2.12.7.1: both measurements are mandatory when imported and exported energy are supported.
+          const energyImported = sensor?.getAttribute(ElectricalEnergyMeasurement.id, 'cumulativeEnergyImported', evse.log) ?? { energy: 0, endTimestamp };
+          const energyExported = sensor?.getAttribute(ElectricalEnergyMeasurement.id, 'cumulativeEnergyExported', evse.log) ?? { energy: 0, endTimestamp };
+          await sensor?.triggerEvent(ElectricalEnergyMeasurement.id, 'cumulativeEnergyMeasured', { energyImported, energyExported }, evse.log);
+        }
+        evse.log.info(`Set Evse V2X state to ${EnergyEvse.State[state]}, stateOfCharge to ${stateOfCharge + direction}%`);
+      }, 60 * 1000);
     }
+  }
+
+  /**
+   * Get the charging and discharging current limits of the Evse V2X device, capped at the maximum current of the vehicle.
+   *
+   * @returns {{ charge: number; discharge: number }} The current limits in mA.
+   */
+  private getEvseV2xCurrentLimits(): { charge: number; discharge: number } {
+    const limit = (attribute: string): number => Math.min(EVSE_V2X_MAX_CURRENT, Number(this.evseV2x?.getAttribute(EnergyEvse.id, attribute, this.evseV2x.log)));
+    return { charge: limit('maximumChargeCurrent'), discharge: limit('maximumDischargeCurrent') };
+  }
+
+  /**
+   * Update the current and the power of the Evse V2X electrical sensor from the state and the current limits.
+   *
+   * @returns {Promise<void>} A promise that resolves when the electrical sensor is updated.
+   */
+  private async updateEvseV2xPower(): Promise<void> {
+    const state = this.evseV2x?.getAttribute(EnergyEvse.id, 'state', this.evseV2x.log);
+    const { charge, discharge } = this.getEvseV2xCurrentLimits();
+    const current = state === EnergyEvse.State.PluggedInCharging ? charge : state === EnergyEvse.State.PluggedInDischarging ? 0 - discharge : 0;
+    const sensor = this.evseV2x?.getChildEndpointById('ElectricalSensor');
+    await sensor?.setAttribute(ElectricalPowerMeasurement.id, 'activeCurrent', current, this.evseV2x?.log);
+    await sensor?.setAttribute(ElectricalPowerMeasurement.id, 'activePower', current * 230, this.evseV2x?.log); // mA * 230 V = mW
   }
 
   override async onShutdown(reason?: string): Promise<void> {
