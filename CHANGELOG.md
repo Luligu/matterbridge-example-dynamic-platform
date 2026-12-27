@@ -36,6 +36,7 @@ If you like this project and find it useful, please consider giving it a star on
 ### Changed
 
 - [platform]: Force the V2X mode of the `Evse V2X` device at each start. `CurrentMode` is persistent, so a mode selected by a controller was restored after a restart.
+- [platform]: Simulate the `Evse V2X` device when `useInterval` is enabled: the vehicle discharges into the home from 80% to 20%, then recharges, by 1% each minute. State, state of charge, current, power and imported/exported energy are updated. The simulation follows `SupplyState` and discharges only in the V2X mode. The initial `SupplyState` is now `Enabled` (charging and discharging).
 
 <a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
 
