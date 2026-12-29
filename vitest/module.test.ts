@@ -984,6 +984,91 @@ describe('TestPlatform', () => {
     expect(loggerLogSpy).toHaveBeenCalledWith(LogLevel.INFO, expect.stringContaining('Set lock lockState to Locked'));
   }, 60000);
 
+  it('should run the thermostat schedule and pause it during a hold', async () => {
+    const device = dynamicPlatform.thermoAutoSchedules;
+    expect(device).toBeDefined();
+    if (!device) return;
+    const { SetpointHoldOff, SetpointHoldOn } = Thermostat.TemperatureSetpointHold;
+    const { Auto, Off } = Thermostat.SystemMode;
+    const set = async (attribute: string, value: number | null): Promise<unknown> => device.setAttribute(Thermostat.id, attribute, value);
+    const get = (attribute: string): unknown => device.getAttribute(Thermostat.id, attribute);
+    const state = (): unknown[] => [get('systemMode'), get('occupiedHeatingSetpoint'), get('occupiedCoolingSetpoint')];
+    const run = async (day: number, hours: number, minutes: number): Promise<void> => {
+      vi.setSystemTime(new Date(2026, 0, day, hours, minutes));
+      await dynamicPlatform['runThermostatSchedule']();
+    };
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // Weekdays schedule on Thursday 2026-01-15: 06:00, 12:30, 13:30 and 22:00
+      await device.invokeBehaviorCommand('Thermostat', 'setActiveScheduleRequest', { scheduleHandle: new Uint8Array([0]) });
+      await run(15, 5, 0);
+      expect(state()).toEqual([Auto, 1800, 2600]); // Wednesday 22:00
+      await run(15, 6, 0);
+      expect(state()).toEqual([Auto, 2000, 2400]);
+
+      // A manual change lasts until the next transition
+      await set('occupiedHeatingSetpoint', 2150);
+      await run(15, 12, 29);
+      expect(state()).toEqual([Auto, 2150, 2400]);
+      await run(15, 12, 30);
+      expect(state()).toEqual([Auto, 1900, 2500]);
+
+      // Open window: off, then hold on without a duration. The next transition must not start heating again
+      await set('systemMode', Off);
+      await set('temperatureSetpointHold', SetpointHoldOn);
+      await run(15, 13, 30);
+      expect(state()).toEqual([Off, 1900, 2500]);
+      expect(get('temperatureSetpointHold')).toBe(SetpointHoldOn);
+      // Hold off: the transition in effect is applied
+      await set('temperatureSetpointHold', SetpointHoldOff);
+      await run(15, 13, 31);
+      expect(state()).toEqual([Auto, 2000, 2400]);
+
+      // Timed hold. The expiry is set explicitly: Matterbridge versions without Luligu/matterbridge#710 don't calculate it
+      await set('temperatureSetpointHoldDuration', 60);
+      await set('temperatureSetpointHold', SetpointHoldOn);
+      await set('setpointHoldExpiryTimestamp', new Date(2026, 0, 15, 22, 10).getTime() / 1000);
+      await run(15, 22, 9);
+      expect(state()).toEqual([Auto, 2000, 2400]);
+      await run(15, 22, 10);
+      expect(get('temperatureSetpointHold')).toBe(SetpointHoldOff);
+      expect(state()).toEqual([Auto, 1800, 2600]);
+
+      // A system mode change ends the hold, and the new mode lasts until the next transition
+      await set('temperatureSetpointHold', SetpointHoldOn);
+      await set('systemMode', Off);
+      await vi.waitFor(() => expect(get('temperatureSetpointHold')).toBe(SetpointHoldOff));
+      await run(16, 5, 59);
+      expect(state()).toEqual([Off, 1800, 2600]);
+      await run(16, 6, 0);
+      expect(state()).toEqual([Auto, 2000, 2400]);
+
+      // The schedule has no transition at the weekend: Friday 22:00 stays in effect
+      await run(18, 12, 0);
+      expect(state()).toEqual([Auto, 1800, 2600]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60000);
+
+  it('should not run the thermostat schedule without an active schedule or the device', async () => {
+    const device = dynamicPlatform.thermoAutoSchedules;
+    expect(device).toBeDefined();
+    if (!device) return;
+    await device.setAttribute(Thermostat.id, 'activeScheduleHandle', null);
+    await device.setAttribute(Thermostat.id, 'occupiedHeatingSetpoint', 1750);
+    await dynamicPlatform['runThermostatSchedule']();
+    expect(device.getAttribute(Thermostat.id, 'occupiedHeatingSetpoint')).toBe(1750);
+
+    dynamicPlatform.thermoAutoSchedules = undefined;
+    try {
+      await expect(dynamicPlatform['runThermostatSchedule']()).resolves.toBeUndefined();
+    } finally {
+      dynamicPlatform.thermoAutoSchedules = device;
+    }
+  });
+
   it('should update HeatDemand based on BoostState', async () => {
     // Verify the water heater exists
     const waterHeater = dynamicPlatform.getDeviceByName('Water Heater');

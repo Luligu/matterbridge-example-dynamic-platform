@@ -216,6 +216,8 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
   thermoAutoPresets: MatterbridgeEndpoint | undefined;
   thermoAutoSuggestions: MatterbridgeEndpoint | undefined;
   thermoAutoSchedules: MatterbridgeEndpoint | undefined;
+  /** Key of the last schedule transition applied to the Thermostat (AutoModeSchedules) device. */
+  private appliedScheduleTransition: string | undefined;
   thermoHeat: MatterbridgeEndpoint | undefined;
   thermoCool: MatterbridgeEndpoint | undefined;
   fanBase: MatterbridgeEndpoint | undefined;
@@ -1853,6 +1855,13 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
       .createDefaultPowerSourceWiredClusterServer()
       .addRequiredClusterServers();
 
+    // Optional attributes: a controller sets TemperatureSetpointHold to pause the active schedule.
+    Object.assign(this.thermoAutoSchedules.getClusterServerOptions(Thermostat.id) ?? /* v8 ignore next */ {}, {
+      temperatureSetpointHold: Thermostat.TemperatureSetpointHold.SetpointHoldOff,
+      temperatureSetpointHoldDuration: null,
+      setpointHoldExpiryTimestamp: null,
+    });
+
     /* v8 ignore next */
     if (this.thermoAutoSchedules) {
       this.thermoAutoSchedules
@@ -1891,6 +1900,7 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
       (newValue, oldValue) => {
         const lookupSystemMode = ['Off', 'Auto', '', 'Cool', 'Heat', 'EmergencyHeat', 'Precooling', 'FanOnly', 'Dry', 'Sleep'];
         this.thermoAutoSchedules?.log.info(`Subscribe systemMode called with: ${lookupSystemMode[newValue]} (old value: ${lookupSystemMode[oldValue]})`);
+        fireAndForget(this.endThermostatHoldOnModeChange(), this.log, `Failed to end the thermostat hold`);
       },
       this.thermoAutoSchedules.log,
     );
@@ -3541,6 +3551,9 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
         },
         60 * 1000 + 600,
       );
+
+      // Run the active schedule of the Thermostat (AutoModeSchedules) device
+      this.addInterval(async () => this.runThermostatSchedule(), 10 * 1000);
     }
 
     // Set airConditioner to on
@@ -3805,6 +3818,75 @@ export class ExampleMatterbridgeDynamicPlatform extends MatterbridgeDynamicPlatf
         }
       }, 30 * 1000);
     }
+  }
+
+  /**
+   * Find the transition in effect in the active schedule of the Thermostat (AutoModeSchedules) device: the most recent one, in local time.
+   *
+   * @returns {{ key: string; systemMode: Thermostat.SystemMode; transition: Thermostat.ScheduleTransition } | undefined} The transition with a key that identifies this occurrence, or undefined when no schedule is active.
+   */
+  private getThermostatScheduleTransition(): { key: string; systemMode: Thermostat.SystemMode; transition: Thermostat.ScheduleTransition } | undefined {
+    const toHex = (handle: Uint8Array | null | undefined): string => (handle ? Buffer.from(handle).toString('hex') : '');
+    const activeHandle = toHex(this.thermoAutoSchedules?.getAttribute(Thermostat.id, 'activeScheduleHandle', this.thermoAutoSchedules.log));
+    if (activeHandle === '') return undefined;
+    const schedules: Thermostat.Schedule[] = this.thermoAutoSchedules?.getAttribute(Thermostat.id, 'schedules', this.thermoAutoSchedules.log);
+    const schedule = schedules.find(({ scheduleHandle }) => toHex(scheduleHandle) === activeHandle);
+    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
+    const now = new Date();
+    let latest: { time: number; transition: Thermostat.ScheduleTransition } | undefined;
+    // Go back up to 7 days: a weekly transition later today last occurred a week ago.
+    for (let daysAgo = 0; daysAgo <= 7; daysAgo += 1) {
+      for (const transition of schedule?.transitions ?? /* v8 ignore next */ []) {
+        const time = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 0, transition.transitionTime).getTime();
+        const day = days[(now.getDay() - daysAgo + 7) % 7];
+        if (transition.dayOfWeek[day] && time <= now.getTime() && time > (latest?.time ?? 0)) latest = { time, transition };
+      }
+    }
+    /* v8 ignore next */
+    if (!schedule || !latest) return undefined;
+    const { time, transition } = latest;
+    const systemMode = transition.systemMode ?? schedule.systemMode;
+    return { key: [activeHandle, time, systemMode, transition.heatingSetpoint, transition.coolingSetpoint].join(':'), systemMode, transition };
+  }
+
+  /**
+   * Run the active schedule of the Thermostat (AutoModeSchedules) device: end an expired hold, then apply the transition in effect unless a hold is on.
+   * A transition is applied once, so a later manual change lasts until the next transition.
+   *
+   * @returns {Promise<void>} A promise that resolves when the schedule is updated.
+   */
+  private async runThermostatSchedule(): Promise<void> {
+    const device = this.thermoAutoSchedules;
+    if (!device) return;
+    if (device.getAttribute(Thermostat.id, 'temperatureSetpointHold', device.log) === Thermostat.TemperatureSetpointHold.SetpointHoldOn) {
+      this.appliedScheduleTransition = undefined; // Apply the transition in effect when the hold ends
+      const expiry = device.getAttribute(Thermostat.id, 'setpointHoldExpiryTimestamp', device.log); // Unix seconds, null when the hold has no known end
+      if (!isValidNumber(expiry) || expiry * 1000 > Date.now()) return;
+      await device.setAttribute(Thermostat.id, 'temperatureSetpointHold', Thermostat.TemperatureSetpointHold.SetpointHoldOff, device.log);
+      device.log.info('Thermostat hold expired: following the schedule');
+    }
+    const current = this.getThermostatScheduleTransition();
+    if (!current || current.key === this.appliedScheduleTransition) return;
+    this.appliedScheduleTransition = current.key;
+    const { systemMode, transition } = current;
+    await device.setAttribute(Thermostat.id, 'systemMode', systemMode, device.log);
+    if (isValidNumber(transition.heatingSetpoint)) await device.setAttribute(Thermostat.id, 'occupiedHeatingSetpoint', transition.heatingSetpoint, device.log);
+    if (isValidNumber(transition.coolingSetpoint)) await device.setAttribute(Thermostat.id, 'occupiedCoolingSetpoint', transition.coolingSetpoint, device.log);
+    device.log.info(`Applied the schedule transition of ${transition.transitionTime} minutes after midnight`);
+  }
+
+  /**
+   * End the hold of the Thermostat (AutoModeSchedules) device when SystemMode changes (Matter 1.6.1 Application Cluster § 4.3.11.27).
+   * The new mode lasts until the next transition.
+   *
+   * @returns {Promise<void>} A promise that resolves when the hold is off.
+   */
+  private async endThermostatHoldOnModeChange(): Promise<void> {
+    const device = this.thermoAutoSchedules;
+    if (device?.getAttribute(Thermostat.id, 'temperatureSetpointHold', device.log) !== Thermostat.TemperatureSetpointHold.SetpointHoldOn) return;
+    this.appliedScheduleTransition = this.getThermostatScheduleTransition()?.key;
+    await device.setAttribute(Thermostat.id, 'temperatureSetpointHold', Thermostat.TemperatureSetpointHold.SetpointHoldOff, device.log);
+    device.log.info('Thermostat hold ended by a system mode change');
   }
 
   override async onShutdown(reason?: string): Promise<void> {

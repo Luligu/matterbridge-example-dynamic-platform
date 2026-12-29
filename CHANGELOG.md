@@ -33,6 +33,10 @@ If you like this project and find it useful, please consider giving it a star on
 
 ## [3.1.3] - Dev branch
 
+### Added
+
+- [platform]: Add the `TemperatureSetpointHold`, `TemperatureSetpointHoldDuration` and `SetpointHoldExpiryTimestamp` attributes to `Thermostat (AutoModeSchedules)`, so a controller can pause its schedule. A hold ends when `SystemMode` changes. When `useInterval` is enabled, the device runs the active schedule in local time, except during a hold, and ends an expired hold. Timed holds need a Matterbridge version that updates `SetpointHoldExpiryTimestamp` (https://github.com/Luligu/matterbridge/pull/710).
+
 <a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
 
 ## [3.1.2] - 2026-12-27
